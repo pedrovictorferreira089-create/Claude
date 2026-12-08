@@ -92,3 +92,65 @@ versões do aluno (sem gabarito).
 - **11:** limpeza na base TACO (`isnull`, `drop`, `fillna`, `rename`, `drop_duplicates`, `.str.strip`, `to_csv`).
 - **12:** boletim com `media`, `situacao` via `.loc`, ordenação, `describe`, `idxmax`, colunas `bonus`/`media_final`.
 - **13:** `groupby` com `mean/sum/size/agg`, por duas colunas, ranking e categoria campeã.
+
+---
+
+# Parte 3 — Unidade 3 (Aulas 18 a 25)
+
+## Aula 18 — Matplotlib básico
+- `import matplotlib.pyplot as plt`; `plt.plot` (linha), `plt.bar` (barras), `plt.scatter` (dispersão), `plt.hist(valores, bins=)`.
+- Sempre `plt.title`, `plt.xlabel`, `plt.ylabel` e terminar com `plt.show()`.
+- Do pandas: `df.plot(x=..., y=..., kind='bar')`, `resumo.plot(kind='bar')`.
+- `color=`, `plt.grid(axis='y')`; `plt.savefig('x.png')` **antes** do `plt.show()`.
+- Escolha: evolução → linha; comparar → barras; distribuição → histograma; relação → dispersão.
+
+## Aula 19 — Gráficos mais completos
+- Várias séries: `label=` + `plt.legend()`; `color`, `linestyle` (`'-'`, `'--'`, `':'`), `marker` (`'o'`, `'s'`, `'^'`).
+- Barras agrupadas: `x = np.arange(n)`, `plt.bar(x - w/2, ...)`, `plt.bar(x + w/2, ...)`, `plt.xticks(x, nomes)`.
+- `plt.pie(..., autopct='%1.0f%%')`, `plt.barh`, `plt.boxplot([a, b], tick_labels=[...])`.
+- `fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))`, `ax.set_title`, `fig.suptitle`.
+- `plt.figure(figsize=(8, 4))`, `plt.xticks(rotation=45)`, `plt.annotate`, `plt.text`.
+
+## Aula 20 — Análise Exploratória (AED)
+- Fluxo: carregar → conhecer → limpar → perguntar → resumir e ver → concluir.
+- Média × mediana (extremos puxam a média); histograma + boxplot (outliers).
+- `value_counts()` + barras; `groupby` + barras; `scatter`; `df.corr()` (+1 sobe junto, −1 inverso, 0 sem relação; correlação ≠ causa).
+
+## Aula 21 — SciPy (`from scipy import stats`)
+- À mão: média `sum/len`, mediana (`sorted`), variância (÷ n−1), desvio = raiz; `np.var` divide por n (use `ddof=1`).
+- `stats.describe(dados)` → `nobs, minmax, mean, variance, skewness, kurtosis` (desvio = `res.variance ** 0.5`).
+- `r, p = stats.pearsonr(x, y)` (r de −1 a +1); `t, p = stats.ttest_ind(a, b)` (compara médias de 2 grupos).
+- Decisão: `if p < 0.05:` significativo (não prova causa).
+- `reg = stats.linregress(x, y)` → `slope`, `intercept`, `rvalue` (r² = `reg.rvalue ** 2`); reta `reg.slope * x + reg.intercept`; `def prever(x)`.
+
+## Aula 22 — Ajuste de curvas e otimização (`from scipy.optimize import curve_fit, minimize_scalar, minimize`)
+- Modelo = `def modelo(x, a, b):` (x primeiro). Ajuste à mão: laço testando `a` e guardando o menor erro².
+- `p, cov = curve_fit(modelo, x, y, p0=[...])`; incerteza `np.sqrt(np.diag(cov))`; prever `modelo(x_novo, *p)`.
+- Exponencial com `np.exp`; logística precisa de `p0`. Comparar modelos com função `r2(y, y_prev)`.
+- Força bruta: `np.linspace` + `np.argmin`. `minimize_scalar(f, bounds=(a, b), method='bounded')` → `res.x`, `res.fun`, `res.success`.
+- Máximo = minimizar o negativo. Várias variáveis: `minimize(f, x0=[1, 1])` com `x, y = medidas`.
+- Projeto Final: base CSV 5+ colunas, ~100+ linhas; pandas + 3 gráficos de tipos diferentes + subplots + describe + pearsonr/ttest + linregress/curve_fit + previsão + `def` + 3 a 5 conclusões; entrega 10/12/2026.
+
+## Aula 23 — Modelagem
+- Ciclo: entender → variáveis e hipóteses → dados → construir → validar → usar → comunicar.
+- Separar decisão (controlo) × incerteza. Validar com dados novos: `np.mean(np.abs(erros))`.
+- Simular: `rng = np.random.default_rng(42)`, `rng.normal(media, desvio, n)`; lucro com `np.minimum`; escolher pelo maior lucro médio (`np.argmax`).
+- Caso sorveteria: 30 °C → prevê 120, mas melhor produzir 125 (faltar custa mais que sobrar).
+
+## Aula 24 — Arquivos e programas robustos
+- `with open('x.txt', 'w', encoding='utf-8') as arq:`; modos `'r'` (lê), `'w'` (apaga e escreve), `'a'` (acrescenta).
+- Ler: `read()`, `readlines()`, `for linha in arq:` → `strip()` → `split(';')` → `float()` → acumular.
+- Erros: ler a última linha do traceback (NameError, TypeError, ValueError, IndexError, KeyError, ZeroDivisionError, FileNotFoundError).
+- `try: ... except ValueError:`; `except TypeError as erro:`; `raise ValueError('msg')`.
+- Depurar com `print`; testar com `assert funcao(x) == esperado, 'mensagem'` (inclusive casos de borda).
+
+## Aula 25 — Boas práticas
+- Nomes que explicam (snake_case), funções no lugar de cópias, constantes em MAIÚSCULAS no topo, comentários dizem o porquê, docstring `"""..."""`, PEP 8.
+- Notebook = relatório (título, objetivo, preparação, dados, análise, gráficos, conclusões); "Reiniciar sessão e executar tudo".
+- Reprodutível: semente `default_rng(42)`, original nunca editado à mão, versões (`np.__version__`).
+- Comunicar: `f'{x:.1f}'`, `f'{x:,.2f}'`, `f'{x:.1%}'`; tabela com `agg`, `rename`, `sort_values`, `round`; gráfico com a conclusão no título.
+- Conclusão = resposta + evidência (número) + limite.
+
+## Listas 15–22
+15 Matplotlib básico · 16 gráficos completos · 17 AED (lanchonete) · 18 scipy.stats · 19 curve_fit/minimize ·
+20 modelagem (Doceria da Ana, preço ótimo do bolo de pote) · 21 arquivos/try/assert · 22 boas práticas/refatoração.
