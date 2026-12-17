@@ -1,7 +1,7 @@
 """Placar do Quintou (quinta-feira comercial) a partir da API Belle Software.
 
 Uso:
-  python3 belle_quintou.py [dd/mm/aaaa] [--corte ID] [--teto ID] > quintou.json   (padrão: hoje)
+  python3 belle_quintou.py [dd/mm/aaaa] [--corte ID] [--teto ID] [--crm ganhos.json] > quintou.json   (padrão: hoje)
   python3 belle_quintou.py --corte-agora     maior idAgendamento existente agora (rodar antes do expediente)
 
 Para cada colaboradora do comercial, no dia informado:
@@ -15,8 +15,10 @@ no dia tem id entre o último agendamento existente antes do expediente (corte) 
 rodada do dia. Sem eles, os dois são estimados pelo maior id dos agendamentos com data anterior (ou igual)
 ao dia, tolerando alguns lançamentos retroativos. A estimativa erra quando a recepção lança atendimentos
 passados durante o expediente, por isso o corte do dia deve ser medido antes de começar.
-Quem vendeu vem do Lever: cada card que entrou em Convertidos (ou Reativados com venda) no dia é casado
-com a venda do Belle pelo telefone da cliente, e a vendedora é a responsável do card. Sem card casado, a
+Quem vendeu vem do CRM (ClickMassa): cada negócio ganho no dia (Convertidos ou Reativados com venda) é casado
+com a venda do Belle pelo telefone da cliente, e a vendedora é a responsável do negócio. O ClickMassa só é lido
+pelo conector do Claude, então os negócios ganhos chegam ao script num arquivo JSON (--crm), uma lista de
+{"id", "numero", "cliente", "funil", "valor" (em reais), "responsavel" (nome completo no ClickMassa), "telefone"}. Sem card casado, a
 venda fica sugerida para quem agendou a cliente (o agendamento do próprio dia ou, se não houver, o mais
 recente dela no período consultado), para a líder confirmar no painel.
 """
@@ -42,13 +44,9 @@ EQUIPE = {
     "Anna Maria Baptista da Silva": "Anna",
     "Graziely Oliveira Da Silva": "Graziely",
 }
-# Primeiro nome do responsável no Lever -> nome no placar
-EQUIPE_LEVER = {"juliane": "Juliane", "julliane": "Juliane", "bruna": "Bruna", "samilly": "Samilly", "anna": "Anna", "graziely": "Graziely"}
-LEVER = "https://api.app.leverconversas.com.br/"
-LEVER_TOKEN = os.environ.get("LEVER_TOKEN", "")  # sem ele, o proxy do ambiente injeta a credencial
-PAINEIS = {"929d58b8-2650-4993-9deb-b7aaa6481b3b": "SDR", "8132810d-57ae-48e6-853e-eb3abcf13d2c": "Social Selling",
-           "7bea81d4-9a57-4556-8219-92df72d100e4": "Reativação"}
-FASES_VENDA = ("convertidos", "convertidos avulsos", "reativados com venda")
+# Primeiro nome do responsável no CRM -> nome no placar
+EQUIPE_CRM = {"juliane": "Juliane", "julliane": "Juliane", "bruna": "Bruna", "samilly": "Samilly", "anna": "Anna", "graziely": "Graziely"}
+CRM = "ClickMassa"
 FORA = ("desmarc", "cancel")
 FUSO = ZoneInfo("America/Fortaleza")
 JANELA_ANTES, JANELA_DEPOIS = 60, 92  # dias consultados antes e depois do dia (a API aceita até 3 meses)
@@ -75,58 +73,35 @@ def api(path, **q):
     return data
 
 
-def lever(path, **q):
-    headers = {"Authorization": f"Bearer {LEVER_TOKEN}"} if LEVER_TOKEN else {}
-    req = urllib.request.Request(LEVER + path + ("?" + urllib.parse.urlencode(q) if q else ""), headers=headers)
-    for tentativa in range(4):
-        try:
-            return json.loads(urllib.request.urlopen(req, timeout=120).read())
-        except urllib.error.HTTPError as e:
-            if tentativa == 3 or (400 <= e.code < 500 and e.code != 429):
-                raise
-        except Exception:
-            if tentativa == 3:
-                raise
-        time.sleep(10)
-
-
 def telefone(s):
     """Últimos 8 dígitos: casam celulares com e sem o 9 extra, DDD e código do país."""
     d = "".join(c for c in str(s or "") if c.isdigit())
     return d[-8:] if len(d) >= 8 else None
 
 
-def cards_vendidos(dia):
-    """Cards que entraram numa fase de venda no dia (última movimentação no dia, horário de Natal)."""
-    nomes = {a["userId"]: a["name"] for a in lever("core/v1/agent", pageSize=100)}
+def palavras(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    return [p for p in "".join(c if c.isalnum() else " " for c in s).split() if len(p) > 2 or p.isdigit()]
+
+
+def mesmo_nome(crm, belle):
+    """Nome do contato no CRM contido no nome da cliente no Belle (todas as palavras, a primeira como primeiro nome)."""
+    a, b = palavras(crm), palavras(belle)
+    return bool(a) and bool(b) and a[0] == b[0] and len(a) >= 2 and set(a) <= set(b)
+
+
+def cards_vendidos(arquivo):
+    """Negócios ganhos no dia, lidos do ClickMassa pelo conector e gravados em arquivo (ver docstring)."""
+    if not arquivo:
+        return []
     out = []
-    for painel, funil in PAINEIS.items():
-        fases = [f for f in lever(f"crm/v1/panel/{painel}", includeDetails="Steps")["steps"] if f["title"].strip().lower() in FASES_VENDA]
-        for fase in fases:
-            pagina = 1
-            while True:
-                r = lever("crm/v1/panel/card", panelId=painel, stepId=fase["id"], pageNumber=pagina, pageSize=100,
-                          orderBy="updatedAt", orderDirection="DESCENDING")
-                passou = False
-                for c in r["items"]:
-                    quando = dt.datetime.fromisoformat(c["updatedAt"].replace("Z", "+00:00")).astimezone(FUSO).date()
-                    if quando < dia:
-                        passou = True
-                        break
-                    if quando == dia:
-                        resp = nomes.get(c.get("responsibleUserId"), "")
-                        out.append(dict(card=c["id"], key=c["key"], titulo=c["title"], funil=funil, fase=fase["title"].strip(),
-                                        valor=c.get("monetaryAmount") or 0, responsavelLever=resp,
-                                        responsavel=EQUIPE_LEVER.get((resp.split() or [""])[0].lower()),
-                                        contatos=c.get("contactIds") or []))
-                if passou or not r.get("hasMorePages"):
-                    break
-                pagina += 1
-    for c in out:
-        fones = {telefone(c["titulo"])}
-        for cid in c.pop("contatos"):
-            fones.add(telefone(lever(f"core/v1/contact/{cid}").get("phoneNumber")))
-        c["fones"] = sorted(f for f in fones if f)
+    for d in json.load(open(arquivo)):
+        resp = d.get("responsavel") or ""
+        out.append(dict(card=d["id"], key=f"#{d.get('numero', '')}", titulo=d.get("cliente") or "", funil=d.get("funil") or "",
+                        fase="Convertidos", valor=float(d.get("valor") or 0), responsavelLever=resp,
+                        responsavel=EQUIPE_CRM.get((resp.split() or [""])[0].lower()),
+                        fones=sorted({f for f in [telefone(d.get("telefone"))] if f})))
     return out
 
 
@@ -173,7 +148,7 @@ def corte_agora(hoje):
     return max(a["idAgendamento"] for a in antes + depois)
 
 
-def montar(dia, corte=None, teto=None, hoje=None):
+def montar(dia, corte=None, teto=None, hoje=None, crm=None):
     hoje = hoje or dt.datetime.now(FUSO).date()
     antes = agenda(dia - dt.timedelta(days=JANELA_ANTES), dia - dt.timedelta(days=1))
     depois = agenda(dia, dia + dt.timedelta(days=JANELA_DEPOIS))
@@ -221,8 +196,8 @@ def montar(dia, corte=None, teto=None, hoje=None):
             pago=round(pago, 2), pctPago=round(min(pago / valor, 1), 4), unidade=v["unidade"],
             itens=", ".join(sorted({i["desc_item"] for i in v.get("itens_venda") or []}))))
 
-    # todas as vendas do dia com dona sugerida (quem agendou) e, quando houver, o card do Lever casado pelo telefone
-    cards = cards_vendidos(dia)
+    # todas as vendas do dia com dona sugerida (quem agendou) e, quando houver, o negócio do CRM casado pelo telefone
+    cards = cards_vendidos(crm)
     por_fone = {}
     for c in cards:
         for f in c["fones"]:
@@ -234,6 +209,8 @@ def montar(dia, corte=None, teto=None, hoje=None):
             continue
         cli = v.get("dados_cliente") or {}
         achados = {c["card"]: c for f in {telefone(cli.get(k)) for k in ("celular", "celular2", "telefone")} if f for c in por_fone.get(f, [])}
+        if not achados:  # contato sem telefone no CRM (Instagram): casa pelo nome
+            achados = {c["card"]: c for c in cards if not c["fones"] and c["card"] not in casados and mesmo_nome(c["titulo"], cli.get("nome"))}
         card = max(achados.values(), key=lambda c: (c["responsavel"] is not None, c["valor"]), default=None)
         agendou = dono_cliente.get(str(v["cod_cliente"]))
         if not agendou and not (card and card["responsavel"]):
@@ -253,7 +230,7 @@ def montar(dia, corte=None, teto=None, hoje=None):
         p["agendamentos"].sort(key=lambda x: x["id"])
         p["vendas"].sort(key=lambda x: x["id"])
     return dict(dia=dia.isoformat(), atualizadoEm=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                fonte="Belle", corteId=corte, corteEstimado=corte_estimado, tetoId=teto,
+                fonte="Belle", fonteCrm=CRM, corteId=corte, corteEstimado=corte_estimado, tetoId=teto,
                 idMaximo=max((a["idAgendamento"] for a in antes + depois), default=0), equipe=placar,
                 vendas=sorted(todas, key=lambda x: x["id"]), leverSemBelle=sem_belle)
 
@@ -263,6 +240,7 @@ if __name__ == "__main__":
     ap.add_argument("dia", nargs="?", help="dd/mm/aaaa (padrão: hoje)")
     ap.add_argument("--corte", type=int, help="maior idAgendamento existente antes do expediente")
     ap.add_argument("--teto", type=int, help="maior idAgendamento incluído até o fim do dia")
+    ap.add_argument("--crm", help="JSON com os negócios ganhos no dia no ClickMassa")
     ap.add_argument("--corte-agora", action="store_true", help="imprime o maior idAgendamento existente agora")
     args = ap.parse_args()
     hoje = dt.datetime.now(FUSO).date()
@@ -270,4 +248,4 @@ if __name__ == "__main__":
         print(corte_agora(hoje))
     else:
         dia = data_br(args.dia) if args.dia else hoje
-        json.dump(montar(dia, args.corte, args.teto, hoje), sys.stdout, ensure_ascii=False, indent=1)
+        json.dump(montar(dia, args.corte, args.teto, hoje, args.crm), sys.stdout, ensure_ascii=False, indent=1)
