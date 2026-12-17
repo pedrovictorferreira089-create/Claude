@@ -500,7 +500,7 @@ function renderTicket() {
   const ops = participantes().map((p) => p.nome);
   $("#ticketList").innerHTML = `<table><thead><tr><th>Cliente</th><th>Valor</th><th>Pago</th><th>Origem</th><th>Giro para</th></tr></thead><tbody>${vs.map((v) => {
     const c = S.conf[v.key], quem = vendedora(v);
-    const origem = v.lever ? `${crmDe(S.dia)} ${esc(v.lever.key)}: <b>${esc(v.lever.responsavelLever || "sem responsável")}</b>` : v.agendou ? `agendou: ${esc(v.agendou)} <span class="tag warn">sem card no ${crmDe(S.dia)}</span>` : esc(v.fonte);
+    const origem = c && c.sdr === null && !v.lever ? esc(c.motivo || "venda fora do comercial") : v.lever ? `${crmDe(S.dia)} ${esc(v.lever.key)}: <b>${esc(v.lever.responsavelLever || "sem responsável")}</b>` : v.agendou ? `agendou: ${esc(v.agendou)} <span class="tag warn">sem card no ${crmDe(S.dia)}</span>` : esc(v.fonte);
     let giro;
     const alvo = quem !== undefined ? quem : v.sugerida;
     if (!v.valida) giro = `<span class="tag warn">esperando ${S.cfg.pctPago}% pago</span>`;
