@@ -51,6 +51,7 @@ FORA = ("desmarc", "cancel")
 FUSO = ZoneInfo("America/Fortaleza")
 JANELA_ANTES, JANELA_DEPOIS = 60, 92  # dias consultados antes e depois do dia (a API aceita até 3 meses)
 RETROATIVOS = 5  # lançamentos retroativos tolerados acima do corte estimado
+VENDA_ANTERIOR = 15  # dias antes do Quintou em que se procura a venda de um negócio ganho no dia
 
 
 def api(path, **q):
@@ -223,8 +224,24 @@ def montar(dia, corte=None, teto=None, hoje=None, crm=None):
             pctPago=round(min(pago / valor, 1), 4), unidade=v["unidade"], agendou=agendou,
             itens=", ".join(sorted({i["desc_item"] for i in v.get("itens_venda") or []})),
             lever=card and {k: card[k] for k in ("key", "funil", "fase", "valor", "responsavel", "responsavelLever")}))
-    sem_belle = [{k: c[k] for k in ("key", "funil", "fase", "valor", "responsavel", "responsavelLever")} | {"cliente": primeiro_nome(c["titulo"])}
-                 for c in cards if c["card"] not in casados and c["responsavel"]]
+    # negócio ganho no dia sem venda do Belle no dia: se a venda foi feita antes (o card só foi movido depois),
+    # ele não conta para o Quintou e sai da lista de "convertidas sem venda no Belle".
+    pendentes = [c for c in cards if c["card"] not in casados and c["responsavel"]]
+    anteriores = {}
+    if pendentes:
+        for e in UNIDADES:
+            for v in api("vendas_detalhado", estab=str(e), dtInicio=fmt(dia - dt.timedelta(days=VENDA_ANTERIOR)), dtFim=fmt(dia - dt.timedelta(days=1))):
+                cli = v.get("dados_cliente") or {}
+                if br(v["valor_venda"]) <= 0:
+                    continue
+                for c in pendentes:
+                    fones = {telefone(cli.get(k)) for k in ("celular", "celular2", "telefone")} - {None}
+                    if (fones & set(c["fones"])) or (not c["fones"] and mesmo_nome(c["titulo"], cli.get("nome"))):
+                        anteriores.setdefault(c["card"], []).append(dict(id=v["id_venda"], data=v["data_venda"][:10], valor=round(br(v["valor_venda"]), 2)))
+    campos = ("key", "funil", "fase", "valor", "responsavel", "responsavelLever")
+    sem_belle = [{k: c[k] for k in campos} | {"cliente": primeiro_nome(c["titulo"])} for c in pendentes if c["card"] not in anteriores]
+    venda_anterior = [{k: c[k] for k in campos} | {"cliente": primeiro_nome(c["titulo"]), "vendasBelle": anteriores[c["card"]]}
+                      for c in pendentes if c["card"] in anteriores]
 
     for p in placar.values():
         p["agendamentos"].sort(key=lambda x: x["id"])
@@ -232,7 +249,7 @@ def montar(dia, corte=None, teto=None, hoje=None, crm=None):
     return dict(dia=dia.isoformat(), atualizadoEm=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                 fonte="Belle", fonteCrm=CRM, corteId=corte, corteEstimado=corte_estimado, tetoId=teto,
                 idMaximo=max((a["idAgendamento"] for a in antes + depois), default=0), equipe=placar,
-                vendas=sorted(todas, key=lambda x: x["id"]), leverSemBelle=sem_belle)
+                vendas=sorted(todas, key=lambda x: x["id"]), leverSemBelle=sem_belle, crmVendaAnterior=venda_anterior)
 
 
 if __name__ == "__main__":
